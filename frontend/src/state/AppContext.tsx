@@ -32,7 +32,7 @@ import { shortId } from '../lib/format';
 import { useToast } from './ToastContext';
 
 export const OFFLINE_CAP_KOBO = 5_000_000;
-export const START_BALANCE_KOBO = 5_000_000;
+export const START_BALANCE_KOBO = 10_000_000;
 
 interface AppContextValue {
   role: Role | null;
@@ -161,7 +161,13 @@ function initialBank(): BankState {
 
 function loadBank(): BankState {
   const saved = loadLS<BankState | null>(LS.bank, null);
-  if (saved?.transactions && typeof saved.availableKobo === 'number') return saved;
+  if (
+    saved?.transactions &&
+    Number.isFinite(saved.availableKobo) &&
+    Number.isFinite(saved.reservedKobo)
+  ) {
+    return saved;
+  }
   return initialBank();
 }
 

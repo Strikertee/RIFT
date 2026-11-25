@@ -4,9 +4,10 @@ import { useApp } from '../../state/AppContext';
 import { useToast } from '../../state/ToastContext';
 import { Button, Notice, SectionTitle, Segmented, Sheet, cn } from '../../components/ui';
 import { formatKobo, formatNaira } from '../../lib/format';
+import { OFFLINE_CAP_KOBO } from '../../state/AppContext';
 
 export function Loans() {
-  const { identity } = useApp();
+  const { identity, bank } = useApp();
   const { pushToast } = useToast();
   const [amount, setAmount] = useState(250_000);
   const [term, setTerm] = useState<'3' | '6' | '12'>('6');
@@ -39,6 +40,23 @@ export function Loans() {
       <div className="animate-rise">
         <h1 className="font-display text-[26px] font-semibold tracking-[-0.03em] sm:text-[29px]">Loans</h1>
         <p className="mt-1 text-[12px] text-text-2">Offers and calculator · demo banking only.</p>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 animate-rise">
+        <div className="card flex items-center justify-between px-4 py-3">
+          <div>
+            <p className="label">Account balance</p>
+            <p className="num mt-1 text-[20px] font-semibold">{formatKobo(bank.availableKobo)}</p>
+          </div>
+          <Wallet className="h-5 w-5 text-brand" />
+        </div>
+        <div className="card flex items-center justify-between px-4 py-3">
+          <div>
+            <p className="label">Offline savings cap</p>
+            <p className="num mt-1 text-[20px] font-semibold">{formatKobo(OFFLINE_CAP_KOBO)}</p>
+          </div>
+          <BadgeCheck className="h-5 w-5 text-rift" />
+        </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_348px]">

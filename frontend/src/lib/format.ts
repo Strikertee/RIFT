@@ -1,5 +1,6 @@
 export function formatKobo(kobo: number, opts: { decimals?: boolean; compact?: boolean } = {}): string {
-  const naira = kobo / 100;
+  const safe = Number.isFinite(kobo) ? kobo : 0;
+  const naira = safe / 100;
   if (opts.compact && Math.abs(naira) >= 1000) {
     return `₦${(naira / 1000).toFixed(naira % 1000 === 0 ? 0 : 1)}k`;
   }
@@ -10,7 +11,8 @@ export function formatKobo(kobo: number, opts: { decimals?: boolean; compact?: b
 }
 
 export function formatNaira(naira: number): string {
-  return `₦${naira.toLocaleString('en-NG')}`;
+  const safe = Number.isFinite(naira) ? naira : 0;
+  return `₦${safe.toLocaleString('en-NG')}`;
 }
 
 export function parseNairaToKobo(input: string): number {

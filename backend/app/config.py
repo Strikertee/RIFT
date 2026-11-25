@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     issuer_key_version: str = "v1"
     admin_secret: str | None = None
     relay_api_key: str | None = None
-    mock_starting_balance_kobo: int = 5_000_000
+    mock_starting_balance_kobo: int = 10_000_000
     cors_origins: str = "*"
     auto_create_schema: bool = True
     run_migrations: bool = False
@@ -25,6 +25,17 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @property
+    def issuer_key_loaded(self) -> bool:
+        raw = (self.rift_issuer_private_key_hex or "").strip()
+        if len(raw) != 64:
+            return False
+        try:
+            bytes.fromhex(raw)
+        except ValueError:
+            return False
+        return True
 
     @property
     def cors_origins_list(self) -> list[str]:

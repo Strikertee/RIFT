@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator
@@ -48,7 +48,7 @@ async def client(tmp_path: object) -> AsyncIterator[AsyncClient]:
     settings.issuer_key_version = "v1"
     settings.admin_secret = "test-admin-secret"
     settings.relay_api_key = None
-    settings.mock_starting_balance_kobo = 5_000_000
+    settings.mock_starting_balance_kobo = 10_000_000
     settings.auto_create_schema = True
 
     reset_engine()
@@ -66,9 +66,3 @@ async def client(tmp_path: object) -> AsyncIterator[AsyncClient]:
         reset_engine()
         for field, value in original.items():
             setattr(settings, field, value)
-
-
-@pytest.fixture
-async def db_session() -> AsyncIterator[AsyncSession]:
-    async with get_sessionmaker()() as session:
-        yield session

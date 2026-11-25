@@ -1,7 +1,7 @@
 export const LS = {
   role: 'devions-role-v1',
   prefs: 'devions-bank-prefs-v1',
-  bank: 'devions-bank-state-v1',
+  bank: 'devions-bank-state-v2',
   demoIssuer: 'devions-demo-issuer-v1',
   demoCore: 'devions-demo-core-v1',
   identities: 'devions-identities-v1',
