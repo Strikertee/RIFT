@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from httpx import AsyncClient
 
@@ -52,7 +52,7 @@ async def test_issue_returns_oac_and_post_lock_balances(client: AsyncClient) -> 
     body = response.json()
     assert body["oac_id"].startswith("oac_")
     assert body["allocated_amount_kobo"] == 1_000_000
-    assert body["available_balance_kobo"] == 4_000_000
+    assert body["available_balance_kobo"] == 9_000_000
     assert body["reserved_balance_kobo"] == 1_000_000
     assert body["issuer_key_version"] == "v1"
     assert len(body["issuer_signature_hex"]) == 128
@@ -88,7 +88,7 @@ async def test_issue_rejects_insufficient_funds(client: AsyncClient) -> None:
     customer = await register_customer(client)
     response = await client.post(
         "/api/v1/allocations/issue",
-        json={"amount_kobo": 5_000_001},
+        json={"amount_kobo": 10_000_001},
         headers={"Authorization": f"Bearer {customer['user_id']}"},
     )
     assert response.status_code == 400

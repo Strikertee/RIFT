@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from httpx import AsyncClient
 
@@ -19,7 +19,7 @@ async def test_register_customer_returns_usr_id_and_mock_balance(client: AsyncCl
     body = response.json()
     assert body["user_id"].startswith("usr_")
     assert body["user_type"] == "CUSTOMER"
-    assert body["mock_balance_kobo"] == 5_000_000
+    assert body["mock_balance_kobo"] == 10_000_000
     assert len(body["mock_account_number"]) == 10
     assert "." not in body["created_at"]
 

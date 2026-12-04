@@ -66,3 +66,9 @@ async def client(tmp_path: object) -> AsyncIterator[AsyncClient]:
         reset_engine()
         for field, value in original.items():
             setattr(settings, field, value)
+
+
+@pytest.fixture
+async def db_session() -> AsyncIterator[AsyncSession]:
+    async with get_sessionmaker()() as session:
+        yield session

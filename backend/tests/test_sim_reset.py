@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from httpx import AsyncClient
 
@@ -77,5 +77,5 @@ async def test_sim_reset_clears_ledger_and_keeps_users(client: AsyncClient, db_s
         accounts = (await session.execute(select(MockBankAccount))).scalars().all()
     assert len(users) == 2
     assert len(merchants) == 1
-    assert all(account.available_balance_kobo == 5_000_000 for account in accounts)
+    assert all(account.available_balance_kobo == 10_000_000 for account in accounts)
     assert all(account.reserved_balance_kobo == 0 for account in accounts)

@@ -11,6 +11,19 @@ from app.models import Base
 _engine: AsyncEngine | None = None
 
 
+def _async_database_url(url: str) -> str:
+    """Accept the URLs hosting providers hand out and select an async driver."""
+    if url.startswith("postgres://"):
+        return "postgresql+asyncpg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + url[len("postgresql://") :]
+    if url.startswith("postgresql+psycopg2://"):
+        return "postgresql+asyncpg://" + url[len("postgresql+psycopg2://") :]
+    if url.startswith("sqlite://") and not url.startswith("sqlite+aiosqlite://"):
+        return "sqlite+aiosqlite://" + url[len("sqlite://") :]
+    return url
+
+
 def get_engine(settings: Settings | None = None) -> AsyncEngine:
     global _engine
     if _engine is None:
@@ -18,7 +31,7 @@ def get_engine(settings: Settings | None = None) -> AsyncEngine:
         options: dict[str, object] = {"echo": False, "pool_pre_ping": True}
         if active.database_url.startswith("sqlite"):
             options["connect_args"] = {"check_same_thread": False}
-        _engine = create_async_engine(active.database_url, **options)
+        _engine = create_async_engine(_async_database_url(active.database_url), **options)
     return _engine
 
 
