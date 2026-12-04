@@ -43,6 +43,7 @@ export function Rift() {
     returnToOnline,
     identities,
     mode,
+    online,
   } = useApp();
   const { pushToast } = useToast();
 
@@ -259,7 +260,7 @@ export function Rift() {
                 </Notice>
               )}
               <div className="mt-4 flex gap-3">
-                <Button size="lg" className="flex-1" onClick={handleLock} disabled={busy || parseNairaToKobo(amount) <= 0}>
+                <Button size="lg" className="flex-1" onClick={handleLock} disabled={busy || !online || Boolean(allocation) || parseNairaToKobo(amount) <= 0}>
                   {busy ? (
                     <>
                       <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#04120a]/30 border-t-[#04120a]" /> Locking…
@@ -288,7 +289,13 @@ export function Rift() {
               </div>
               <p className="mt-3 flex items-center gap-1.5 text-[9.5px] text-text-3">
                 <ShieldCheck className="h-3.5 w-3.5 text-brand" />
-                {mode === 'live' ? 'Issued and signed by RIFT Core.' : 'Issued and signed by the simulated local issuer.'}
+                {!online
+                  ? 'Go online to lock funds.'
+                  : allocation
+                    ? 'Refund the active allocation before locking another amount.'
+                    : mode === 'live'
+                      ? 'Issued and signed by RIFT Core.'
+                      : 'Issued and signed by the simulated local issuer.'}
               </p>
             </div>
           </section>
@@ -534,7 +541,9 @@ export function Rift() {
           <div className="space-y-4">
             <div className="flex justify-center">
               <div className="qr-frame">
-                <QRCodeSVG value={authToken} size={236} level="M" bgColor="#FFFFFF" fgColor="#000000" />
+                {authToken ? (
+                  <QRCodeSVG value={authToken} size={236} level="L" bgColor="#FFFFFF" fgColor="#000000" includeMargin={false} />
+                ) : null}
               </div>
             </div>
             <div className="scrollbar-thin max-h-20 overflow-y-auto rounded-xl border border-line bg-raised px-3 py-2 font-mono text-[8px] leading-relaxed text-text-3 break-all">
@@ -561,12 +570,12 @@ export function Rift() {
               </Button>
               <Button
                 onClick={() => {
-                  setStep('done');
                   setSpendOpen(false);
+                  setStep('form');
                   pushToast('Authorisation ready — switch to Merchant to accept.', 'info');
                 }}
               >
-                Done for now
+                Done
               </Button>
             </div>
           </div>

@@ -439,8 +439,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const lockFunds = useCallback(
     async (amountKobo: number) => {
+      if (!navigator.onLine) {
+        throw new Error('You need to be online to lock funds. Reconnect, then lock an allocation.');
+      }
       if (amountKobo <= 0) throw new Error('Enter an amount to lock.');
       if (!Number.isInteger(amountKobo)) throw new Error('Amount must be whole kobo.');
+      if (allocation) {
+        throw new Error('You already have an active offline allocation. Refund the remaining amount to your balance before locking a new one.');
+      }
       if (amountKobo > capRemainingKobo) {
         throw new Error('Amount exceeds your remaining offline allocation limit.');
       }
@@ -495,7 +501,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       demoLock(amountKobo);
       pushToast(`₦${(amountKobo / 100).toLocaleString()} locked — allocation certificate signed.`);
     },
-    [mode, identities.customer, capRemainingKobo, bank.availableKobo, addActivity, pushToast, demoLock],
+    [mode, identities.customer, capRemainingKobo, bank.availableKobo, addActivity, pushToast, demoLock, allocation],
   );
 
   const createInvoice = useCallback(
@@ -836,6 +842,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const returnToOnline = useCallback(async () => {
     if (!allocation) throw new Error('No active allocation.');
     const remaining = allocation.oac.allocated_amount_kobo - allocation.spent_amount_kobo;
+    if (remaining <= 0) throw new Error('There is no unspent amount to return.');
     setBank((current) => ({
       ...current,
       availableKobo: current.availableKobo + remaining,
@@ -852,7 +859,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       amount_kobo: remaining,
       kind: 'return',
     });
-    pushToast('Unspent allocation returned to online balance (local simulation).', 'info');
+    pushToast('Unspent allocation returned to your online balance.', 'success');
   }, [allocation, addActivity, pushToast]);
 
   const resetDemo = useCallback(() => {

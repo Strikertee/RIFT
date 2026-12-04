@@ -613,7 +613,16 @@ export function MerchantApp() {
         </div>
       )}
 
-      <Scanner open={scanOpen} onClose={() => setScanOpen(false)} onScan={(token) => { setScanOpen(false); setAuthInput(token); pushToast('Authorisation scanned.', 'info'); }} title="Scan authorisation token" />
+      <Scanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onScan={(token) => {
+          setScanOpen(false);
+          setAuthInput(token);
+          void handleAccept(token);
+        }}
+        title="Scan authorisation token"
+      />
 
       <Sheet
         open={Boolean(receiptSheet)}

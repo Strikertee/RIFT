@@ -15,14 +15,23 @@ export function Scanner({
 }) {
   const elementId = 'rift-scanner-region';
   const scannerRef = useRef<{ stop: () => Promise<void>; clear: () => void } | null>(null);
+  const onScanRef = useRef(onScan);
+  const onCloseRef = useRef(onClose);
+  const handledRef = useRef(false);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const secure = typeof window !== 'undefined' && window.isSecureContext;
 
   useEffect(() => {
+    onScanRef.current = onScan;
+    onCloseRef.current = onClose;
+  }, [onScan, onClose]);
+
+  useEffect(() => {
     if (!open) return;
     if (!secure) return;
     let cancelled = false;
+    handledRef.current = false;
     setStarting(true);
     setError('');
 
@@ -36,9 +45,11 @@ export function Scanner({
           { facingMode: 'environment' },
           { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1 },
           (decoded) => {
-            onScan(decoded);
-            scanner.stop().catch(() => undefined);
-            onClose();
+            if (handledRef.current || cancelled) return;
+            handledRef.current = true;
+            onScanRef.current(decoded);
+            void scanner.stop().catch(() => undefined);
+            onCloseRef.current();
           },
           () => undefined,
         );
@@ -60,7 +71,7 @@ export function Scanner({
       const scanner = scannerRef.current;
       scannerRef.current = null;
       if (scanner) {
-        scanner
+        void scanner
           .stop()
           .catch(() => undefined)
           .finally(() => {
@@ -72,7 +83,7 @@ export function Scanner({
           });
       }
     };
-  }, [open, secure, onScan, onClose]);
+  }, [open, secure]);
 
   return (
     <Sheet open={open} onClose={onClose} title={title} subtitle="Point the camera at the QR code" size="sm">

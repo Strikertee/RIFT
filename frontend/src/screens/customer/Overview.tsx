@@ -51,7 +51,7 @@ function copy(text: string) {
 }
 
 export function Overview({ onNavigate }: { onNavigate: (tab: CustomerTab) => void }) {
-  const { bank, identity, allocation, prefs, setPrefs, online } = useApp();
+  const { bank, identity, allocation, prefs, setPrefs, online, offlineAvailableKobo } = useApp();
   const { pushToast } = useToast();
   const [sendOpen, setSendOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
@@ -65,10 +65,8 @@ export function Overview({ onNavigate }: { onNavigate: (tab: CustomerTab) => voi
   const [serviceAmount, setServiceAmount] = useState('');
   const [serviceRef, setServiceRef] = useState('');
 
-  const total = bank.availableKobo + bank.reservedKobo;
-  const offline = allocation
-    ? allocation.oac.allocated_amount_kobo - allocation.spent_amount_kobo
-    : 0;
+  const offline = offlineAvailableKobo;
+  const total = bank.availableKobo + offline;
   const firstName = (identity?.displayName ?? 'Treasure').split(' ')[0];
 
   const visibleTx = useMemo(() => {
