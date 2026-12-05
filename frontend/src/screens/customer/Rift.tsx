@@ -27,7 +27,9 @@ import { decodeInvoice, encodeAuth } from '../../lib/qr';
 import { formatKobo, humanReason, parseNairaToKobo, shortDate, shortId } from '../../lib/format';
 import type { AuthBundle, Invoice, StoredInvoice } from '../../types';
 
-type SpendStep = 'form' | 'qr' | 'done';
+type SpendStep = 'form' | 'pin' | 'qr' | 'done';
+
+const DEMO_PIN = '1234';
 
 export function Rift() {
   const {
@@ -59,6 +61,8 @@ export function Rift() {
   const [spendError, setSpendError] = useState('');
   const [scanOpen, setScanOpen] = useState(false);
   const [signing, setSigning] = useState(false);
+  const [pin, setPin] = useState('');
+  const [pinError, setPinError] = useState('');
 
   const remaining = allocation ? allocation.oac.allocated_amount_kobo - allocation.spent_amount_kobo : 0;
   const allocatedPercent = allocation ? Math.round((allocation.oac.allocated_amount_kobo / 5_000_000) * 100) : 0;
@@ -75,6 +79,8 @@ export function Rift() {
     setAuth(null);
     setSpendError('');
     setSigning(false);
+    setPin('');
+    setPinError('');
   };
 
   const openSpend = () => {
@@ -105,8 +111,25 @@ export function Rift() {
     }
   };
 
+  const beginAuthorise = () => {
+    setSpendError('');
+    setPin('');
+    setPinError('');
+    const kobo = invoice ? invoice.a : parseNairaToKobo(payAmount);
+    if (kobo <= 0) {
+      setSpendError('Enter an amount to pay.');
+      return;
+    }
+    if (kobo > remaining) {
+      setSpendError('Invoice exceeds your remaining offline allocation.');
+      return;
+    }
+    setStep('pin');
+  };
+
   const handleSign = async () => {
     setSpendError('');
+    setPinError('');
     let targetInvoice: Invoice;
     let kobo: number;
 
@@ -139,6 +162,19 @@ export function Rift() {
     }
   };
 
+  const submitPin = async () => {
+    if (pin.length !== 4) {
+      setPinError('Enter your 4-digit transaction PIN.');
+      return;
+    }
+    if (pin !== DEMO_PIN) {
+      setPinError('Incorrect PIN. Use the demo PIN shown below.');
+      setPin('');
+      return;
+    }
+    await handleSign();
+  };
+
   const handleScanned = (token: string) => {
     try {
       const decoded = decodeInvoice(token);
@@ -150,6 +186,9 @@ export function Rift() {
       setSpendMode('scan');
       setScanOpen(false);
       setSpendError('');
+      setPin('');
+      setPinError('');
+      setStep('pin');
     } catch (err) {
       setSpendError(humanReason((err as Error).message));
       setScanOpen(false);
@@ -412,13 +451,15 @@ export function Rift() {
       <Sheet
         open={spendOpen}
         onClose={() => setSpendOpen(false)}
-        title={step === 'qr' ? 'Authorisation token' : step === 'done' ? 'Payment authorised' : 'Spend offline'}
+        title={step === 'form' ? 'Spend offline' : step === 'pin' ? 'Confirm payment' : 'Payment authorised'}
         subtitle={
           step === 'form'
             ? `Signed from your OAC · ${formatKobo(remaining, { decimals: false })} available`
-            : step === 'qr'
-              ? 'Show this QR to the merchant — no network needed'
-              : 'The merchant verifies locally and stores the receipt'
+            : step === 'pin'
+              ? 'Enter your 4-digit transaction PIN to sign this payment'
+              : step === 'qr'
+                ? 'Show this QR to the merchant — no network needed'
+                : 'Receipt for this offline payment'
         }
         size="md"
       >
@@ -521,24 +562,136 @@ export function Rift() {
               variant="rift"
               size="lg"
               className="w-full"
-              onClick={handleSign}
-              disabled={signing || (!invoice && parseNairaToKobo(payAmount) <= 0)}
+              onClick={beginAuthorise}
+              disabled={!invoice && parseNairaToKobo(payAmount) <= 0}
+            >
+              Continue to PIN <ArrowRight className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+
+        {step === 'pin' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-raised px-4 py-4 text-center">
+              <p className="label">Paying</p>
+              <p className="mt-1 text-[12px] font-semibold">{invoice?.merchant_name ?? merchantName}</p>
+              <p className="num mt-1 text-[28px] font-semibold">{formatKobo(invoice?.a ?? parseNairaToKobo(payAmount))}</p>
+              <p className="mt-1 text-[10px] text-text-2">From your RIFT offline allocation</p>
+            </div>
+
+            <Field label="Transaction PIN" hint={`Demo PIN: ${DEMO_PIN}`}>
+              <TextInput
+                value={pin}
+                onChange={(e) => {
+                  setPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                  setPinError('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void submitPin();
+                }}
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
+                autoFocus
+                placeholder="••••"
+                className="h-[54px] text-center text-[24px] tracking-[0.5em]"
+              />
+            </Field>
+
+            {(pinError || spendError) && <Notice tone="error">{pinError || spendError}</Notice>}
+
+            <div className="grid grid-cols-3 gap-2">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  onClick={() => {
+                    setPin((current) => (current + digit).slice(0, 4));
+                    setPinError('');
+                  }}
+                  className="h-12 rounded-xl border border-line bg-raised text-[17px] font-semibold text-text transition active:scale-[0.98]"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setPin('');
+                  setPinError('');
+                }}
+                className="h-12 rounded-xl border border-line bg-raised text-[10px] font-extrabold uppercase tracking-[0.12em] text-text-2 transition active:scale-[0.98]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPin((current) => current + '0');
+                  setPinError('');
+                }}
+                className="h-12 rounded-xl border border-line bg-raised text-[17px] font-semibold text-text transition active:scale-[0.98]"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPin((current) => current.slice(0, -1));
+                  setPinError('');
+                }}
+                className="h-12 rounded-xl border border-line bg-raised text-[15px] font-semibold text-text-2 transition active:scale-[0.98]"
+                aria-label="Delete last digit"
+              >
+                ⌫
+              </button>
+            </div>
+
+            <Button
+              variant="rift"
+              size="lg"
+              className="w-full"
+              onClick={submitPin}
+              disabled={signing || pin.length !== 4}
             >
               {signing ? (
                 <>
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#241500]/30 border-t-[#241500]" /> Signing…
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#241500]/30 border-t-[#241500]" /> Authorising…
                 </>
               ) : (
                 <>
-                  Sign payment token <ArrowRight className="h-4 w-4" />
+                  Authorise {formatKobo(invoice?.a ?? parseNairaToKobo(payAmount))} <ShieldCheck className="h-4 w-4" />
                 </>
               )}
             </Button>
+
+            <button
+              type="button"
+              className="mx-auto block text-[11px] font-semibold text-text-3"
+              onClick={() => {
+                setStep('form');
+                setPin('');
+                setPinError('');
+                setSpendError('');
+              }}
+            >
+              Back to invoice
+            </button>
           </div>
         )}
 
         {step === 'qr' && auth && (
           <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-2xl border border-brand/25 bg-brand/10 px-4 py-3 text-left">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-brand/30 bg-brand/15 text-brand">
+                <Check className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-[12px] font-semibold text-brand">Payment authorised</p>
+                <p className="mt-0.5 text-[10.5px] leading-relaxed text-text-2">Ed25519 token signed on this device. Show the QR to the merchant.</p>
+              </div>
+            </div>
             <div className="flex justify-center">
               <div className="qr-frame">
                 {authToken ? (
@@ -568,6 +721,54 @@ export function Rift() {
               >
                 <Copy className="h-4 w-4" /> Copy token
               </Button>
+              <Button onClick={() => setStep('done')}>
+                View receipt <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {step === 'done' && auth && (
+          <div className="space-y-4">
+            <div className="flex flex-col items-center py-3 text-center">
+              <div className="grid h-14 w-14 place-items-center rounded-full border border-brand/30 bg-brand/10 text-brand">
+                <Check className="h-7 w-7" />
+              </div>
+              <h3 className="mt-4 font-display text-[18px] font-semibold">Payment authorised</h3>
+              <p className="mt-1 max-w-xs text-[11.5px] leading-relaxed text-text-2">
+                Signed offline with your device key. The merchant verifies it locally, then relays it for simulated settlement.
+              </p>
+            </div>
+
+            <div className="divide-y divide-line rounded-2xl border border-line bg-raised px-4">
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-[11px] text-text-2">Merchant</span>
+                <span className="text-right text-[11.5px] font-semibold">{invoice?.merchant_name ?? merchantName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-[11px] text-text-2">Amount</span>
+                <span className="num text-[15px] font-semibold">{formatKobo(auth.tx.amount_kobo)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-[11px] text-text-2">Transaction</span>
+                <span className="num text-right text-[9.5px] text-text-3">{auth.transaction_id}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-[11px] text-text-2">Status</span>
+                <span className="rounded-full border border-rift/30 bg-rift/10 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.1em] text-rift-fg">
+                  Authorised
+                </span>
+              </div>
+            </div>
+
+            <Notice tone="rift">
+              Awaiting merchant verification and relay. Settlement is simulated — no real money moves.
+            </Notice>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Button variant="secondary" onClick={() => setStep('qr')}>
+                Show QR
+              </Button>
               <Button
                 onClick={() => {
                   setSpendOpen(false);
@@ -575,22 +776,9 @@ export function Rift() {
                   pushToast('Authorisation ready — switch to Merchant to accept.', 'info');
                 }}
               >
-                Done
+                Close
               </Button>
             </div>
-          </div>
-        )}
-
-        {step === 'done' && (
-          <div className="flex flex-col items-center py-6 text-center">
-            <div className="grid h-14 w-14 place-items-center rounded-full border border-brand/30 bg-brand/10 text-brand">
-              <Check className="h-7 w-7" />
-            </div>
-            <h3 className="mt-4 font-display text-[17px] font-semibold">Authorisation ready</h3>
-            <p className="mt-1 max-w-xs text-[11.5px] leading-relaxed text-text-2">
-              The merchant verifies the token locally and stores it in their outbox. Settlement happens only after relay.
-            </p>
-            <Button className="mt-5 w-full" onClick={() => setSpendOpen(false)}>Close</Button>
           </div>
         )}
       </Sheet>

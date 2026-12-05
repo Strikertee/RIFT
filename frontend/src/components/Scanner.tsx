@@ -18,6 +18,27 @@ export function Scanner({
   const onScanRef = useRef(onScan);
   const onCloseRef = useRef(onClose);
   const handledRef = useRef(false);
+
+  const safeStop = (scanner: { stop: () => Promise<void>; clear: () => void }) => {
+    const clear = () => {
+      try {
+        scanner.clear();
+      } catch {
+        /* already cleared */
+      }
+    };
+    try {
+      const stopping = scanner.stop();
+      if (stopping && typeof stopping.then === 'function') {
+        void stopping.catch(() => undefined).finally(clear);
+      } else {
+        clear();
+      }
+    } catch {
+      // html5-qrcode throws synchronously if the camera never started.
+      clear();
+    }
+  };
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const secure = typeof window !== 'undefined' && window.isSecureContext;
@@ -48,7 +69,7 @@ export function Scanner({
             if (handledRef.current || cancelled) return;
             handledRef.current = true;
             onScanRef.current(decoded);
-            void scanner.stop().catch(() => undefined);
+            safeStop(scanner);
             onCloseRef.current();
           },
           () => undefined,
@@ -70,18 +91,7 @@ export function Scanner({
       cancelled = true;
       const scanner = scannerRef.current;
       scannerRef.current = null;
-      if (scanner) {
-        void scanner
-          .stop()
-          .catch(() => undefined)
-          .finally(() => {
-            try {
-              scanner.clear();
-            } catch {
-              /* already cleared */
-            }
-          });
-      }
+      if (scanner) safeStop(scanner);
     };
   }, [open, secure]);
 
