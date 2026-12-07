@@ -111,6 +111,8 @@ export function MerchantApp() {
   const shownReceipt: Receipt | null = receiptSheet
     ? outbox.find((r) => r.transaction_id === receiptSheet.transaction_id) ?? receiptSheet
     : null;
+  const receiptSettled =
+    shownReceipt?.sync_status === 'SETTLED (SIMULATED)' || shownReceipt?.sync_status === 'RELAYED';
 
   const press = (key: string) => {
     setError('');
@@ -654,7 +656,7 @@ export function MerchantApp() {
         onClose={() => setReceiptSheet(null)}
         title="Payment accepted"
         subtitle={
-          shownReceipt?.sync_status === 'SETTLED (SIMULATED)' || shownReceipt?.sync_status === 'RELAYED'
+          receiptSettled
             ? 'Settlement confirmed — merchant history updated'
             : 'Transaction successful — offline receipt saved'
         }
@@ -671,7 +673,7 @@ export function MerchantApp() {
               <p className="mt-1 text-[10.5px] text-text-2">{shownReceipt.merchant_name}</p>
               <div className="mt-3 flex justify-center"><StatusPill status={shownReceipt.sync_status} /></div>
               <p className="mt-2 text-[10px] text-text-2">
-                {shownReceipt.sync_status === 'SETTLED (SIMULATED)' || shownReceipt.sync_status === 'RELAYED'
+                {receiptSettled
                   ? 'Settled with Core — merchant history updated.'
                   : 'Authorisation verified and saved. Relay when this device is back online.'}
               </p>
@@ -690,7 +692,7 @@ export function MerchantApp() {
                 <div className="flex justify-between gap-3"><span className="text-text-2">Reason</span><span className="text-danger">{humanReason(shownReceipt.rejection_reason)}</span></div>
               )}
             </div>
-            {shownReceipt.sync_status === 'SETTLED (SIMULATED)' || shownReceipt.sync_status === 'RELAYED' ? (
+            {receiptSettled ? (
               <Notice tone="rift">
                 Settled with Core. The merchant takings and transaction history are updated.
               </Notice>
@@ -714,13 +716,11 @@ export function MerchantApp() {
               className="w-full"
               onClick={() => {
                 setReceiptSheet(null);
-                setTab('sync');
+                setTab(receiptSettled ? 'receipts' : 'sync');
               }}
             >
               <CloudUpload className="h-4 w-4" />{' '}
-              {shownReceipt.sync_status === 'SETTLED (SIMULATED)' || shownReceipt.sync_status === 'RELAYED'
-                ? 'View merchant history'
-                : 'Continue to Sync & relay'}
+              {receiptSettled ? 'View merchant history' : 'Continue to Sync & relay'}
             </Button>
           </div>
         )}
