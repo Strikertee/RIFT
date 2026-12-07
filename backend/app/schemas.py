@@ -43,7 +43,7 @@ class AllocationIssueRequest(BaseModel):
     model_config = StrictModelConfig
 
     amount_kobo: int = Field(gt=0)
-    duration_hours: int = Field(default=6, ge=1, le=24)
+    duration_hours: int = Field(default=24, ge=1, le=24)
     customer_id: str | None = None
 
 

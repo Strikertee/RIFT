@@ -58,13 +58,22 @@ export function Scanner({
 
     (async () => {
       try {
-        const { Html5Qrcode } = await import('html5-qrcode');
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
         if (cancelled) return;
-        const scanner = new Html5Qrcode(elementId, { verbose: false });
+        const scanner = new Html5Qrcode(elementId, {
+          verbose: false,
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        });
         scannerRef.current = scanner;
         await scanner.start(
           { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1 },
+          {
+            fps: 15,
+            qrbox: { width: 260, height: 260 },
+            aspectRatio: 1,
+            disableFlip: true,
+          },
           (decoded) => {
             if (handledRef.current || cancelled) return;
             handledRef.current = true;
@@ -114,9 +123,9 @@ export function Scanner({
       ) : (
         <div className="space-y-4">
           <div className="relative overflow-hidden rounded-2xl border border-line bg-black">
-            <div id={elementId} className="min-h-[260px] w-full [&_video]:rounded-2xl" />
+            <div id={elementId} className="min-h-[280px] w-full [&_video]:rounded-2xl" />
             <div className="pointer-events-none absolute inset-0 grid place-items-center">
-              <div className="h-[220px] w-[220px] rounded-2xl border-2 border-brand/60 shadow-[0_0_0_999px_rgba(0,0,0,.35)]" />
+              <div className="h-[min(260px,72vw)] w-[min(260px,72vw)] rounded-2xl border-2 border-brand/60 shadow-[0_0_0_999px_rgba(0,0,0,.35)]" />
             </div>
             {starting && (
               <div className="absolute inset-0 grid place-items-center bg-black/60 text-[12px] text-white">

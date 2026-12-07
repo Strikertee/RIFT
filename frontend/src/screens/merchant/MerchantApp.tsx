@@ -267,8 +267,16 @@ export function MerchantApp() {
                 <div className="text-center">
                   <p className="label">Customer scans this</p>
                   <div className="mt-3 flex justify-center">
-                    <div className="qr-frame">
-                      <QRCodeSVG value={encodeInvoice(invoice)} size={220} level="M" bgColor="#FFFFFF" fgColor="#000000" />
+                    <div className="qr-frame w-full max-w-[296px]">
+                      <QRCodeSVG
+                        value={encodeInvoice(invoice)}
+                        size={272}
+                        level="M"
+                        marginSize={4}
+                        bgColor="#FFFFFF"
+                        fgColor="#000000"
+                        className="h-auto w-full"
+                      />
                     </div>
                   </div>
                   <p className="num mt-3 text-[24px] font-semibold">{formatKobo(invoice.a)}</p>

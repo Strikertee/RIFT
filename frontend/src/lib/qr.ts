@@ -2,6 +2,8 @@ import { base64UrlDecode, base64UrlEncode, deriveTransactionId, isoNow, randomHe
 import type { AllocationRecord, AuthBundle, Invoice, OacToken, TxPayload } from '../types';
 
 export const AUTH_PREFIX = 'R1.';
+export const INVOICE_PREFIX = 'I1|';
+export const OAC_DURATION_HOURS = 24;
 
 export function makeInvoice(merchantId: string, amountKobo: number): Invoice {
   return {
@@ -15,19 +17,49 @@ export function makeInvoice(merchantId: string, amountKobo: number): Invoice {
 }
 
 export function encodeInvoice(invoice: Invoice): string {
-  return JSON.stringify(invoice);
+  // Keep the merchant QR payload compact: the customer camera has less work
+  // to do and the modules stay large enough for a phone screen.
+  return `${INVOICE_PREFIX}${invoice.m}|${invoice.a}|${invoice.n}|${invoice.ts}`;
 }
 
 export function decodeInvoice(token: string): Invoice {
-  const parsed = JSON.parse(token) as Partial<Invoice>;
+  const trimmed = token.trim();
+  if (trimmed.startsWith(INVOICE_PREFIX)) {
+    const [m, amount, n, timestamp, ...rest] = trimmed.slice(INVOICE_PREFIX.length).split('|');
+    const a = Number(amount);
+    const ts = Number(timestamp);
+    if (
+      rest.length > 0 ||
+      !m ||
+      !n ||
+      !Number.isSafeInteger(a) ||
+      a <= 0 ||
+      !Number.isSafeInteger(ts) ||
+      ts <= 0
+    ) {
+      throw new Error('Malformed invoice');
+    }
+    return { t: 'INV', m, a, c: 'NGN', n, ts };
+  }
+
+  // Backwards compatibility for invoices generated before the compact format.
+  const parsed = JSON.parse(trimmed) as Partial<Invoice>;
   if (parsed.t !== 'INV') throw new Error('Not an invoice token');
   if (!parsed.m || typeof parsed.a !== 'number' || !parsed.n) throw new Error('Malformed invoice');
-  return parsed as Invoice;
+  return {
+    t: 'INV',
+    m: parsed.m,
+    a: parsed.a,
+    c: 'NGN',
+    n: parsed.n,
+    ts: typeof parsed.ts === 'number' ? parsed.ts : 0,
+  };
 }
 
 export function isInvoiceToken(token: string): boolean {
   try {
-    return (JSON.parse(token) as { t?: string }).t === 'INV';
+    decodeInvoice(token);
+    return true;
   } catch {
     return false;
   }
@@ -181,7 +213,8 @@ export function newOac(input: {
   expiresAt?: string;
 }): OacToken {
   const issuedAt = input.issuedAt ?? isoNow();
-  const expiresAt = input.expiresAt ?? isoNow(new Date(Date.now() + 6 * 60 * 60 * 1000));
+  const expiresAt =
+    input.expiresAt ?? isoNow(new Date(Date.now() + OAC_DURATION_HOURS * 60 * 60 * 1000));
   const unsigned = {
     oac_id: input.oacId,
     customer_id: input.customerId,

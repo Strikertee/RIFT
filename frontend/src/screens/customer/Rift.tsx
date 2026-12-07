@@ -693,9 +693,17 @@ export function Rift() {
               </div>
             </div>
             <div className="flex justify-center">
-              <div className="qr-frame">
+              <div className="qr-frame w-full max-w-[260px]">
                 {authToken ? (
-                  <QRCodeSVG value={authToken} size={236} level="L" bgColor="#FFFFFF" fgColor="#000000" includeMargin={false} />
+                  <QRCodeSVG
+                    value={authToken}
+                    size={236}
+                    level="L"
+                    marginSize={4}
+                    bgColor="#FFFFFF"
+                    fgColor="#000000"
+                    className="h-auto w-full"
+                  />
                 ) : null}
               </div>
             </div>

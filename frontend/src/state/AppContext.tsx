@@ -24,7 +24,14 @@ import type {
   StoredInvoice,
 } from '../types';
 import { generateKeyPair, isoNow, randomHex, randomId } from '../lib/crypto';
-import { decodeAuth, decodeInvoice, encodeAuth, makeInvoice, verifyAuthorisation } from '../lib/qr';
+import {
+  OAC_DURATION_HOURS,
+  decodeAuth,
+  decodeInvoice,
+  encodeAuth,
+  makeInvoice,
+  verifyAuthorisation,
+} from '../lib/qr';
 import { LS, loadLS, removeLS, saveLS, wipeDemo } from '../lib/storage';
 import { demoIssueOac, demoRelay, demoSpentFor, getDemoIssuer } from '../lib/demo-core';
 import { ApiError, getAllocation, getHealth, issueAllocation, register, relayTransactions, returnAllocation } from '../lib/api';
@@ -537,7 +544,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       if (mode === 'live') {
         try {
-          const res = await issueAllocation(identities.customer.id, amountKobo);
+          const res = await issueAllocation(identities.customer.id, amountKobo, OAC_DURATION_HOURS);
           const record: AllocationRecord = {
             oac: {
               oac_id: res.oac_id,

@@ -1,6 +1,6 @@
 ﻿from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from httpx import AsyncClient
 from sqlalchemy import update
@@ -44,6 +44,20 @@ async def issue(
             headers={"Authorization": f"Bearer {bearer}"},
         )
     ).json()
+
+
+async def test_issue_defaults_to_twenty_four_hour_oac(client: AsyncClient) -> None:
+    customer = await register_customer(client)
+    response = await client.post(
+        "/api/v1/allocations/issue",
+        json={"amount_kobo": 1_000_000},
+        headers={"Authorization": f"Bearer {customer['user_id']}"},
+    )
+    assert response.status_code == 201
+    body = response.json()
+    issued_at = datetime.fromisoformat(body["issued_at"].replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
+    assert expires_at - issued_at == timedelta(hours=24)
 
 
 async def test_issue_returns_oac_and_post_lock_balances(client: AsyncClient) -> None:

@@ -90,7 +90,7 @@ Issue allocation (replace the token):
 curl -X POST http://localhost:8000/api/v1/allocations/issue \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer usr_<uuid>' \
-  -d '{"amount_kobo":1000000,"duration_hours":6}'
+  -d '{"amount_kobo":1000000,"duration_hours":24}'
 ```
 
 Allocation status:
@@ -124,7 +124,7 @@ Relay shape (the frontend must generate signatures and the deterministic transac
         "allocated_amount_kobo": 1000000,
         "currency": "NGN",
         "issued_at": "2026-01-01T00:00:00Z",
-        "expires_at": "2026-01-01T06:00:00Z",
+        "expires_at": "2026-01-02T00:00:00Z",
         "issuer_key_version": "v1",
         "issuer_signature_hex": "<128 hex>"
       }
@@ -178,7 +178,7 @@ with httpx.Client(base_url=base, timeout=10.0) as client:
     oac = client.post(
         "/allocations/issue",
         headers={"Authorization": f"Bearer {token}"},
-        json={"amount_kobo": 1_000_000, "duration_hours": 6},
+        json={"amount_kobo": 1_000_000, "duration_hours": 24},
     ).json()
 ```
 
@@ -190,6 +190,6 @@ See `deploy/README.md` for both the manual console path and the scripted SSH pat
 
 - `PROVIDER_AUTHORISED (SIMULATION)` is transient inside one DB transaction; clients do not receive it as a persisted status.
 - Only overspend rejections are persisted as transaction rows. Other rejections return per-record results and a later status lookup returns 404.
-- Expiry marks an allocation `EXPIRED` but does not refund reserved funds.
+- Expiry marks an allocation `EXPIRED` and returns its unspent amount to the customer's available balance. The `OAC_RETURNED` audit row makes the release idempotent. OACs default to a 24-hour lifetime.
 - Merchant risk-limit columns exist but are not enforced, matching the reference behaviour.
 - SQLite ignores `with_for_update()`; PostgreSQL enforces it. Unique constraints still protect replay races.

@@ -94,7 +94,7 @@ export interface IssueResponse extends OacToken {
 export async function issueAllocation(
   customerId: string,
   amountKobo: number,
-  durationHours = 6,
+  durationHours = 24,
 ): Promise<IssueResponse> {
   return request<IssueResponse>('/allocations/issue', {
     method: 'POST',
