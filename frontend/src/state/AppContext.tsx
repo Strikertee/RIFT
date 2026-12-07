@@ -671,8 +671,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const acceptToken = useCallback(
     async (token: string): Promise<Receipt> => {
       const bundle = decodeAuth(token);
+      // The merchant may be on a different device from the one that issued the
+      // invoice. If the invoice is not in local state, verify against this
+      // merchant and the signed token itself; the customer signature still binds
+      // the amount, nonce and merchant id.
       const invoice = invoices.find((i) => i.n === bundle.tx.invoice_nonce);
-      if (!invoice) throw new Error('INVOICE_NOT_FOUND');
+      const alreadyAccepted = outbox.some(
+        (r) =>
+          r.invoice_nonce === bundle.tx.invoice_nonce &&
+          r.merchant_id === bundle.tx.merchant_id,
+      );
       const lastSeqNo = outbox
         .filter((r) => r.oac_id === bundle.tx.oac_id)
         .reduce((max, r) => Math.max(max, r.seq_no), 0);
@@ -685,10 +693,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const result = verifyAuthorisation({
           bundle,
           issuerPublicKeyHex: key,
-          expectedMerchantId: invoice.m,
-          expectedAmountKobo: invoice.a,
-          expectedNonce: invoice.n,
-          invoiceConsumed: Boolean(invoice.consumed_at),
+          expectedMerchantId: invoice?.m ?? identities.merchant.id,
+          expectedAmountKobo: invoice?.a,
+          expectedNonce: invoice?.n,
+          invoiceConsumed: invoice ? Boolean(invoice.consumed_at) : alreadyAccepted,
           lastSeqNo,
         });
         if (result.ok) {
@@ -702,7 +710,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const receipt: Receipt = {
         transaction_id: bundle.transaction_id,
         merchant_id: bundle.tx.merchant_id,
-        merchant_name: invoice.merchant_name || identities.merchant.displayName,
+        merchant_name: invoice?.merchant_name || identities.merchant.displayName,
         amount_kobo: bundle.tx.amount_kobo,
         currency: bundle.tx.currency,
         seq_no: bundle.tx.seq_no,
@@ -722,13 +730,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ? current
           : [receipt, ...current],
       );
-      setInvoices((current) =>
-        current.map((i) => (i.n === invoice.n ? { ...i, consumed_at: isoNow() } : i)),
-      );
-      pushToast('Authorised offline — receipt saved to outbox.');
+      if (invoice) {
+        setInvoices((current) =>
+          current.map((i) => (i.n === invoice.n ? { ...i, consumed_at: isoNow() } : i)),
+        );
+      }
+      pushToast('Payment accepted — receipt saved to outbox.', 'success');
       return receipt;
     },
-    [invoices, outbox, issuerPublicKeys, identities.merchant.displayName, detectBundleMode, pushToast],
+    [invoices, outbox, issuerPublicKeys, identities.merchant.id, identities.merchant.displayName, detectBundleMode, pushToast],
   );
 
   const relay = useCallback(

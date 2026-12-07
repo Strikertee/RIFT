@@ -152,7 +152,9 @@ export function MerchantApp() {
       setTab('receipts');
       setFilter('all');
     } catch (err) {
-      setError(humanReason((err as Error).message));
+      const reason = humanReason((err as Error).message);
+      setError(reason);
+      pushToast(reason, 'error');
     } finally {
       setBusy(false);
     }
@@ -325,6 +327,7 @@ export function MerchantApp() {
                   <ClipboardPaste className="h-4 w-4" /> Pull demo token
                 </Button>
               </div>
+              {error && <Notice tone="error" className="mt-3">{error}</Notice>}
               <Button className="mt-3 w-full" onClick={() => handleAccept()} disabled={busy || !authInput.trim()}>
                 {busy ? (
                   <>
@@ -635,8 +638,8 @@ export function MerchantApp() {
       <Sheet
         open={Boolean(receiptSheet)}
         onClose={() => setReceiptSheet(null)}
-        title="Offline receipt"
-        subtitle="Local verification passed"
+        title="Payment accepted"
+        subtitle="Transaction successful — offline receipt saved"
         size="sm"
       >
         {receiptSheet && (
@@ -645,10 +648,11 @@ export function MerchantApp() {
               <div className="mx-auto grid h-12 w-12 place-items-center rounded-full border border-brand/30 bg-brand/10 text-brand">
                 <Check className="h-6 w-6" />
               </div>
-              <p className="mt-3 text-[9px] font-bold uppercase tracking-[0.16em] text-brand">Authorised offline</p>
+              <p className="mt-3 text-[9px] font-bold uppercase tracking-[0.16em] text-brand">Transaction successful</p>
               <p className="num mt-1 text-[30px] font-semibold">{formatKobo(receiptSheet.amount_kobo)}</p>
               <p className="mt-1 text-[10.5px] text-text-2">{receiptSheet.merchant_name}</p>
               <div className="mt-3 flex justify-center"><StatusPill status={receiptSheet.sync_status} /></div>
+              <p className="mt-2 text-[10px] text-text-2">Authorisation verified and saved. Relay when this device is back online.</p>
             </div>
             <div className="space-y-2.5 rounded-2xl border border-line bg-raised px-4 py-3 text-[10.5px]">
               <div className="flex justify-between gap-3"><span className="text-text-2">Signature check</span><span className="font-semibold text-brand">PASS</span></div>
@@ -665,7 +669,7 @@ export function MerchantApp() {
               )}
             </div>
             <Notice tone="rift">
-              This receipt is an authorisation, not settlement. Value moves only when Core confirms the relay.
+              Turn on internet, then continue to Sync &amp; relay. Core will settle the receipt as SETTLED (SIMULATED).
             </Notice>
             <Button
               variant="secondary"
@@ -676,6 +680,16 @@ export function MerchantApp() {
               }}
             >
               <Copy className="h-4 w-4" /> Copy receipt JSON
+            </Button>
+            <Button
+              variant="rift"
+              className="w-full"
+              onClick={() => {
+                setReceiptSheet(null);
+                setTab('sync');
+              }}
+            >
+              <CloudUpload className="h-4 w-4" /> Continue to Sync &amp; relay
             </Button>
           </div>
         )}
