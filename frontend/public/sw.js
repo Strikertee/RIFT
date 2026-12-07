@@ -1,4 +1,4 @@
-const CACHE = 'devions-rift-v5';
+const CACHE = 'devions-rift-v6';
 const SHELL = [
   '/',
   '/index.html',

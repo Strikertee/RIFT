@@ -692,14 +692,14 @@ export function Rift() {
                 <p className="mt-0.5 text-[10.5px] leading-relaxed text-text-2">Ed25519 token signed on this device. Show the QR to the merchant.</p>
               </div>
             </div>
-            <div className="flex justify-center">
-              <div className="qr-frame w-full max-w-[260px]">
+            <div className="-mx-4 flex justify-center">
+              <div className="qr-frame w-full max-w-[352px] p-2">
                 {authToken ? (
                   <QRCodeSVG
                     value={authToken}
-                    size={236}
+                    size={336}
                     level="L"
-                    marginSize={4}
+                    marginSize={3}
                     bgColor="#FFFFFF"
                     fgColor="#000000"
                     className="h-auto w-full"

@@ -1,7 +1,12 @@
-import { base64UrlDecode, base64UrlEncode, deriveTransactionId, isoNow, randomHex, signCanonical, verifyCanonical } from './crypto';
+import { base64UrlDecode, base64UrlEncode, bytesToHex, deriveTransactionId, hexToBytes, isoNow, randomHex, signCanonical, verifyCanonical } from './crypto';
 import type { AllocationRecord, AuthBundle, Invoice, OacToken, TxPayload } from '../types';
 
 export const AUTH_PREFIX = 'R1.';
+const AUTH_COMPACT_PREFIX = 'R2.';
+const AUTH_COMPACT_BYTES = 237;
+const OAC_ID_BYTES_OFFSET = 32;
+const OAC_ID_BYTES_MAX = 16;
+const MAX_COMPACT_KOBO = 0xff_ff_ff;
 export const INVOICE_PREFIX = 'I1|';
 export const OAC_DURATION_HOURS = 24;
 
@@ -117,12 +122,180 @@ export function createAuthBundle(
   };
 }
 
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(text: string): Uint8Array {
+  const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function readUint24(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset] << 16) | (bytes[offset + 1] << 8) | bytes[offset + 2];
+}
+
+function writeUint24(bytes: Uint8Array, offset: number, value: number): void {
+  bytes[offset] = (value >>> 16) & 0xff;
+  bytes[offset + 1] = (value >>> 8) & 0xff;
+  bytes[offset + 2] = value & 0xff;
+}
+
+function readUint32(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset] << 24) >>> 0) +
+    (bytes[offset + 1] << 16) +
+    (bytes[offset + 2] << 8) +
+    bytes[offset + 3]
+  );
+}
+
+function writeUint32(bytes: Uint8Array, offset: number, value: number): void {
+  bytes[offset] = (value >>> 24) & 0xff;
+  bytes[offset + 1] = (value >>> 16) & 0xff;
+  bytes[offset + 2] = (value >>> 8) & 0xff;
+  bytes[offset + 3] = value & 0xff;
+}
+
+function formatPrefixedUuid(bytes: Uint8Array, prefix: string): string {
+  const hex = bytesToHex(bytes);
+  return `${prefix}${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function parsePrefixedUuid(value: string, prefix: string): Uint8Array | null {
+  if (!value.startsWith(prefix)) return null;
+  const raw = value.slice(prefix.length).replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/.test(raw)) return null;
+  const bytes = hexToBytes(raw);
+  return formatPrefixedUuid(bytes, prefix) === value ? bytes : null;
+}
+
+function parseHexSuffixId(value: string, prefix: string): { bytes: Uint8Array; length: number } | null {
+  if (!value.startsWith(prefix)) return null;
+  const raw = value.slice(prefix.length);
+  if (raw.length === 0 || raw.length > OAC_ID_BYTES_MAX * 2 || raw.length % 2 !== 0) return null;
+  if (!/^[0-9a-f]+$/.test(raw)) return null;
+  return { bytes: hexToBytes(raw), length: raw.length / 2 };
+}
+
+function isoTimestampToSeconds(value: string): number | null {
+  const millis = Date.parse(value);
+  if (!Number.isFinite(millis) || millis % 1000 !== 0) return null;
+  const normalized = new Date(millis).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return normalized === value ? millis / 1000 : null;
+}
+
+function secondsToIsoTimestamp(value: number): string {
+  return new Date(value * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+// R2 payload layout (237 bytes): amount 3, customer timestamp 4, seq 4,
+// invoice nonce 5, merchant UUID 16, OAC id length 1, OAC id 16 (padded),
+// customer pubkey 32, customer signature 64, customer UUID 16,
+// allocated amount 3, issued_at 4, expires_at 4, key version 1, issuer signature 64.
+function encodeCompactAuth(bundle: AuthBundle): string | null {
+  const { tx, oac_token: oac } = bundle;
+  if (bundle.v !== 1 || tx.currency !== 'NGN' || oac.currency !== 'NGN') return null;
+  if (oac.oac_id !== tx.oac_id || oac.customer_pubkey_hex !== bundle.customer_pubkey_hex) return null;
+  if (oac.issuer_key_version !== 'v1') return null;
+  if (!Number.isSafeInteger(tx.amount_kobo) || tx.amount_kobo <= 0 || tx.amount_kobo > MAX_COMPACT_KOBO) return null;
+  if (!Number.isSafeInteger(oac.allocated_amount_kobo) || oac.allocated_amount_kobo <= 0 || oac.allocated_amount_kobo > MAX_COMPACT_KOBO) return null;
+  if (!Number.isSafeInteger(tx.seq_no) || tx.seq_no <= 0 || tx.seq_no > 0xffff_ffff) return null;
+  if (!Number.isSafeInteger(tx.customer_timestamp) || tx.customer_timestamp <= 0 || tx.customer_timestamp > 0xffff_ffff) return null;
+  if (!/^inv_[0-9a-f]{10}$/.test(tx.invoice_nonce)) return null;
+  if (!/^[0-9a-f]{64}$/.test(bundle.customer_pubkey_hex)) return null;
+  if (!/^[0-9a-f]{128}$/.test(bundle.customer_signature_hex)) return null;
+  if (!/^[0-9a-f]{128}$/.test(oac.issuer_signature_hex)) return null;
+  if (bundle.transaction_id !== deriveTransactionId(tx.oac_id, tx.seq_no, tx.invoice_nonce)) return null;
+
+  const merchantBytes = parsePrefixedUuid(tx.merchant_id, 'mch_');
+  const oacId = parseHexSuffixId(tx.oac_id, 'oac_');
+  const customerBytes = parsePrefixedUuid(oac.customer_id, 'usr_');
+  const issuedAt = isoTimestampToSeconds(oac.issued_at);
+  const expiresAt = isoTimestampToSeconds(oac.expires_at);
+  if (!merchantBytes || !oacId || !customerBytes || issuedAt === null || expiresAt === null) return null;
+  if (expiresAt <= issuedAt || expiresAt > 0xffff_ffff) return null;
+
+  const bytes = new Uint8Array(AUTH_COMPACT_BYTES);
+  writeUint24(bytes, 0, tx.amount_kobo);
+  writeUint32(bytes, 3, tx.customer_timestamp);
+  writeUint32(bytes, 7, tx.seq_no);
+  bytes.set(hexToBytes(tx.invoice_nonce.slice(4)), 11);
+  bytes.set(merchantBytes, 16);
+  bytes[OAC_ID_BYTES_OFFSET] = oacId.length;
+  bytes.set(oacId.bytes, OAC_ID_BYTES_OFFSET + 1);
+  bytes.set(hexToBytes(bundle.customer_pubkey_hex), 49);
+  bytes.set(hexToBytes(bundle.customer_signature_hex), 81);
+  bytes.set(customerBytes, 145);
+  writeUint24(bytes, 161, oac.allocated_amount_kobo);
+  writeUint32(bytes, 164, issuedAt);
+  writeUint32(bytes, 168, expiresAt);
+  bytes[172] = 1;
+  bytes.set(hexToBytes(oac.issuer_signature_hex), 173);
+  return AUTH_COMPACT_PREFIX + bytesToBase64Url(bytes);
+}
+
+function decodeCompactAuth(token: string): AuthBundle {
+  const bytes = base64UrlToBytes(token.slice(AUTH_COMPACT_PREFIX.length));
+  if (bytes.length !== AUTH_COMPACT_BYTES || bytes[172] !== 1) throw new Error('MALFORMED_TOKEN');
+  const oacIdLength = bytes[OAC_ID_BYTES_OFFSET];
+  if (oacIdLength <= 0 || oacIdLength > OAC_ID_BYTES_MAX) throw new Error('MALFORMED_TOKEN');
+  const amountKobo = readUint24(bytes, 0);
+  const customerTimestamp = readUint32(bytes, 3);
+  const seqNo = readUint32(bytes, 7);
+  const invoiceNonce = `inv_${bytesToHex(bytes.subarray(11, 16))}`;
+  const merchantId = formatPrefixedUuid(bytes.subarray(16, 32), 'mch_');
+  const oacId = `oac_${bytesToHex(bytes.subarray(OAC_ID_BYTES_OFFSET + 1, OAC_ID_BYTES_OFFSET + 1 + oacIdLength))}`;
+  const customerPubkeyHex = bytesToHex(bytes.subarray(49, 81));
+  const customerSignatureHex = bytesToHex(bytes.subarray(81, 145));
+  const customerId = formatPrefixedUuid(bytes.subarray(145, 161), 'usr_');
+  const allocatedAmountKobo = readUint24(bytes, 161);
+  const issuedAt = readUint32(bytes, 164);
+  const expiresAt = readUint32(bytes, 168);
+  const issuerSignatureHex = bytesToHex(bytes.subarray(173, 237));
+  if (amountKobo <= 0 || allocatedAmountKobo <= 0 || expiresAt <= issuedAt) throw new Error('MALFORMED_TOKEN');
+
+  const tx: TxPayload = {
+    amount_kobo: amountKobo,
+    currency: 'NGN',
+    customer_timestamp: customerTimestamp,
+    invoice_nonce: invoiceNonce,
+    merchant_id: merchantId,
+    oac_id: oacId,
+    seq_no: seqNo,
+  };
+  return {
+    v: 1,
+    tx,
+    customer_pubkey_hex: customerPubkeyHex,
+    customer_signature_hex: customerSignatureHex,
+    transaction_id: deriveTransactionId(oacId, seqNo, invoiceNonce),
+    oac_token: {
+      oac_id: oacId,
+      customer_id: customerId,
+      customer_pubkey_hex: customerPubkeyHex,
+      allocated_amount_kobo: allocatedAmountKobo,
+      currency: 'NGN',
+      issued_at: secondsToIsoTimestamp(issuedAt),
+      expires_at: secondsToIsoTimestamp(expiresAt),
+      issuer_key_version: 'v1',
+      issuer_signature_hex: issuerSignatureHex,
+    },
+  };
+}
+
 export function encodeAuth(bundle: AuthBundle): string {
-  return AUTH_PREFIX + base64UrlEncode(JSON.stringify(bundle));
+  // Pack the signed fields into a fixed 237-byte token. The old JSON bundle
+  // produced a version-40 QR; this keeps the customer QR at version 11.
+  return encodeCompactAuth(bundle) ?? AUTH_PREFIX + base64UrlEncode(JSON.stringify(bundle));
 }
 
 export function decodeAuth(token: string): AuthBundle {
   const trimmed = token.trim();
+  if (trimmed.startsWith(AUTH_COMPACT_PREFIX)) return decodeCompactAuth(trimmed);
   let json: string;
   if (trimmed.startsWith(AUTH_PREFIX)) json = base64UrlDecode(trimmed.slice(AUTH_PREFIX.length));
   else if (trimmed.startsWith('{')) json = trimmed;
@@ -136,7 +309,7 @@ export function decodeAuth(token: string): AuthBundle {
 
 export function isAuthToken(token: string): boolean {
   const trimmed = token.trim();
-  return trimmed.startsWith(AUTH_PREFIX) || (trimmed.startsWith('{') && trimmed.includes('oac_token'));
+  return trimmed.startsWith(AUTH_COMPACT_PREFIX) || trimmed.startsWith(AUTH_PREFIX) || (trimmed.startsWith('{') && trimmed.includes('oac_token'));
 }
 
 export interface VerificationInput {

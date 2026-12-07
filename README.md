@@ -26,7 +26,7 @@ customer and merchant automatically; otherwise it uses the local simulated issue
 ## Golden loop
 
 1. **Customer** → RIFT → lock funds into an Offline Allocation Certificate (OAC).
-2. **Customer** → scan the merchant's invoice QR → enter demo PIN `1234` → authorised receipt → show/copy the `R1.` auth token.
+2. **Customer** → scan the merchant's invoice QR → enter demo PIN `1234` → authorised receipt → show/copy the compact `R2.` auth token (legacy `R1.` tokens are still accepted).
 3. **Merchant** → paste/scan the auth token → local Ed25519 verification → receipt in outbox.
 4. **Gateway** → ingest the exported batch → relay to core → `SETTLED (SIMULATED)`.
 
