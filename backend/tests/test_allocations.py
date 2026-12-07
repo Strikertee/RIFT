@@ -1,7 +1,12 @@
 ﻿from __future__ import annotations
 
-from httpx import AsyncClient
+from datetime import timedelta
 
+from httpx import AsyncClient
+from sqlalchemy import update
+
+from app.models import Allocation
+from app.timeutil import utc_now
 from tests.helpers import CUSTOMER_SEED_HEX, STRANGER_SEED_HEX, register_body
 
 
@@ -119,3 +124,51 @@ async def test_allocation_status_forbids_other_customer(client: AsyncClient) -> 
         headers={"Authorization": f"Bearer {stranger['user_id']}"},
     )
     assert response.status_code == 403
+
+
+async def test_return_releases_unspent_allocation_once(client: AsyncClient) -> None:
+    customer = await register_customer(client)
+    allocation = await issue(client, str(customer["user_id"]), 1_000_000)
+
+    response = await client.post(
+        f"/api/v1/allocations/{allocation['oac_id']}/return",
+        headers={"Authorization": f"Bearer {customer['user_id']}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "REVOKED"
+    assert body["remaining_amount_kobo"] == 1_000_000
+    assert body["available_balance_kobo"] == 10_000_000
+    assert body["reserved_balance_kobo"] == 0
+
+    repeated = await client.post(
+        f"/api/v1/allocations/{allocation['oac_id']}/return",
+        headers={"Authorization": f"Bearer {customer['user_id']}"},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["available_balance_kobo"] == 10_000_000
+    assert repeated.json()["reserved_balance_kobo"] == 0
+
+
+async def test_expired_allocation_status_releases_unspent_funds(
+    client: AsyncClient, db_session
+) -> None:
+    customer = await register_customer(client)
+    allocation = await issue(client, str(customer["user_id"]), 1_000_000)
+    past = utc_now() - timedelta(seconds=1)
+    async with db_session.begin():
+        await db_session.execute(
+            update(Allocation)
+            .where(Allocation.oac_id == allocation["oac_id"])
+            .values(expires_at=past)
+        )
+
+    response = await client.get(
+        f"/api/v1/allocations/{allocation['oac_id']}",
+        headers={"Authorization": f"Bearer {customer['user_id']}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "EXPIRED"
+    assert body["available_balance_kobo"] == 10_000_000
+    assert body["reserved_balance_kobo"] == 0

@@ -19,7 +19,7 @@ from app.crypto import (
 from app.db import get_db
 from app.deps import get_current_user, require_customer
 from app.errors import ApiError
-from app.models import Allocation, MockBankAccount, User
+from app.models import Allocation, AuditLog, MockBankAccount, User
 from app.schemas import (
     AllocationIssueRequest,
     AllocationIssueResponse,
@@ -29,6 +29,61 @@ from app.services.ledger import write_audit
 from app.timeutil import as_utc, format_timestamp, utc_now
 
 router = APIRouter(prefix="/allocations", tags=["allocations"])
+
+
+async def _release_unspent(
+    db: AsyncSession,
+    allocation: Allocation,
+    account: MockBankAccount,
+    *,
+    actor: str,
+    reason: str,
+) -> int:
+    """Return an allocation's unspent amount once. The audit row is the idempotency guard."""
+    already_released = await db.scalar(
+        select(AuditLog.id).where(
+            AuditLog.event_type == "OAC_RETURNED",
+            AuditLog.entity_id == allocation.oac_id,
+        )
+    )
+    if already_released is not None:
+        return 0
+
+    remaining = max(0, allocation.allocated_amount_kobo - allocation.spent_amount_kobo)
+    if remaining == 0:
+        return 0
+
+    account.available_balance_kobo += remaining
+    account.reserved_balance_kobo = max(0, account.reserved_balance_kobo - remaining)
+    await write_audit(
+        db,
+        "OAC_RETURNED",
+        allocation.oac_id,
+        actor,
+        {"amount_kobo": remaining, "reason": reason},
+    )
+    return remaining
+
+
+def _status_response(
+    allocation: Allocation,
+    account: MockBankAccount,
+    current_user: User,
+) -> AllocationStatusResponse:
+    return AllocationStatusResponse(
+        oac_id=allocation.oac_id,
+        customer_id=format_user_id(current_user.id, current_user.role),
+        allocated_amount_kobo=allocation.allocated_amount_kobo,
+        spent_amount_kobo=allocation.spent_amount_kobo,
+        remaining_amount_kobo=allocation.allocated_amount_kobo - allocation.spent_amount_kobo,
+        currency=allocation.currency,
+        status=allocation.status,
+        issued_at=format_timestamp(as_utc(allocation.issued_at)),
+        expires_at=format_timestamp(as_utc(allocation.expires_at)),
+        issuer_key_version=allocation.issuer_key_version,
+        available_balance_kobo=account.available_balance_kobo,
+        reserved_balance_kobo=account.reserved_balance_kobo,
+    )
 
 
 @router.post("/issue", response_model=AllocationIssueResponse, status_code=status.HTTP_201_CREATED)
@@ -122,6 +177,45 @@ async def issue_allocation(
     )
 
 
+@router.post("/{oac_id}/return", response_model=AllocationStatusResponse)
+async def return_allocation(
+    oac_id: str,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+) -> AllocationStatusResponse:
+    allocation = await db.scalar(
+        select(Allocation)
+        .where(Allocation.oac_id == oac_id)
+        .with_for_update()
+    )
+    if allocation is None:
+        raise ApiError(404, "OAC_NOT_FOUND", "Allocation was not found.")
+    if allocation.user_id != current_user.id:
+        raise ApiError(403, "FORBIDDEN", "Allocation belongs to another customer.")
+
+    account = await db.scalar(
+        select(MockBankAccount)
+        .where(MockBankAccount.user_id == current_user.id)
+        .with_for_update()
+    )
+    if account is None:
+        raise ApiError(409, "MOCK_ACCOUNT_MISSING", "Mock bank account is missing.")
+
+    expired = as_utc(allocation.expires_at) <= utc_now()
+    if allocation.status in {"ACTIVE", "EXPIRED"}:
+        await _release_unspent(
+            db,
+            allocation,
+            account,
+            actor=format_user_id(current_user.id, current_user.role),
+            reason="EXPIRED" if expired else "CUSTOMER_RETURN",
+        )
+    if allocation.status == "ACTIVE":
+        allocation.status = "EXPIRED" if expired else "REVOKED"
+    await db.commit()
+    return _status_response(allocation, account, current_user)
+
+
 @router.get("/{oac_id}", response_model=AllocationStatusResponse)
 async def allocation_status(
     oac_id: str,
@@ -136,31 +230,32 @@ async def _allocation_status_impl(
     current_user: User,
     db: AsyncSession,
 ) -> AllocationStatusResponse:
-    allocation = await db.scalar(select(Allocation).where(Allocation.oac_id == oac_id))
+    allocation = await db.scalar(
+        select(Allocation)
+        .where(Allocation.oac_id == oac_id)
+        .with_for_update()
+    )
     if allocation is None:
         raise ApiError(404, "OAC_NOT_FOUND", "Allocation was not found.")
     if allocation.user_id != current_user.id:
         raise ApiError(403, "FORBIDDEN", "Allocation belongs to another customer.")
-    if allocation.status == "ACTIVE" and as_utc(allocation.expires_at) <= utc_now():
-        allocation.status = "EXPIRED"
+
     account = await db.scalar(
-        select(MockBankAccount).where(MockBankAccount.user_id == current_user.id)
+        select(MockBankAccount)
+        .where(MockBankAccount.user_id == current_user.id)
+        .with_for_update()
     )
     if account is None:
         raise ApiError(409, "MOCK_ACCOUNT_MISSING", "Mock bank account is missing.")
-    await db.commit()
 
-    return AllocationStatusResponse(
-        oac_id=allocation.oac_id,
-        customer_id=format_user_id(current_user.id, current_user.role),
-        allocated_amount_kobo=allocation.allocated_amount_kobo,
-        spent_amount_kobo=allocation.spent_amount_kobo,
-        remaining_amount_kobo=allocation.allocated_amount_kobo - allocation.spent_amount_kobo,
-        currency=allocation.currency,
-        status=allocation.status,
-        issued_at=format_timestamp(as_utc(allocation.issued_at)),
-        expires_at=format_timestamp(as_utc(allocation.expires_at)),
-        issuer_key_version=allocation.issuer_key_version,
-        available_balance_kobo=account.available_balance_kobo,
-        reserved_balance_kobo=account.reserved_balance_kobo,
-    )
+    if as_utc(allocation.expires_at) <= utc_now() and allocation.status in {"ACTIVE", "EXPIRED"}:
+        allocation.status = "EXPIRED"
+        await _release_unspent(
+            db,
+            allocation,
+            account,
+            actor=format_user_id(current_user.id, current_user.role),
+            reason="EXPIRED",
+        )
+    await db.commit()
+    return _status_response(allocation, account, current_user)

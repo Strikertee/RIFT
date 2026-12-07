@@ -27,7 +27,7 @@ import { generateKeyPair, isoNow, randomHex, randomId } from '../lib/crypto';
 import { decodeAuth, decodeInvoice, encodeAuth, makeInvoice, verifyAuthorisation } from '../lib/qr';
 import { LS, loadLS, removeLS, saveLS, wipeDemo } from '../lib/storage';
 import { demoIssueOac, demoRelay, demoSpentFor, getDemoIssuer } from '../lib/demo-core';
-import { ApiError, getAllocation, getHealth, issueAllocation, register, relayTransactions } from '../lib/api';
+import { ApiError, getAllocation, getHealth, issueAllocation, register, relayTransactions, returnAllocation } from '../lib/api';
 import { shortId } from '../lib/format';
 import { useToast } from './ToastContext';
 
@@ -236,8 +236,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lastBatch, setLastBatch] = useState<string>(() => loadLS<string>(LS.lastBatch, ''));
   const [liveIssuerPub, setLiveIssuerPub] = useState<string>(() => loadLS<string>(LS.liveIssuerPub, ''));
   const [online, setOnline] = useState<boolean>(navigator.onLine);
+  const [clockTick, setClockTick] = useState(0);
   const roleRef = useRef<Role | null>(role);
   const relayRef = useRef<((ids?: string[]) => Promise<RelayResult[]>) | null>(null);
+  const releasedRef = useRef<Set<string>>(new Set());
 
   const demoIssuerPub = useMemo(() => getDemoIssuer().publicKeyHex, []);
   const issuerPublicKeys = useMemo(
@@ -255,6 +257,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => saveLS(LS.lastBatch, lastBatch), [lastBatch]);
   useEffect(() => saveLS(LS.prefs, prefs), [prefs]);
   useEffect(() => applyTheme(prefs.theme), [prefs.theme]);
+  useEffect(() => {
+    if (!allocations.some((a) => a.status === 'ACTIVE')) return;
+    const timer = window.setInterval(() => setClockTick((tick) => tick + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, [allocations]);
   useEffect(() => {
     roleRef.current = role;
     if (role) saveLS(LS.role, role);
@@ -298,6 +305,84 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  // Release unspent funds when an offline allocation expires. Live allocations
+  // must be released by Core so the reserved balance is restored server-side too.
+  useEffect(() => {
+    if (!ready) return;
+    const nowMs = Date.now();
+    const expired = allocations.filter(
+      (a) =>
+        new Date(a.oac.expires_at).getTime() <= nowMs &&
+        (a.status === 'ACTIVE' ||
+          (a.mode === 'live' && a.status === 'EXPIRED' && bank.reservedKobo > 0)),
+    );
+    if (!expired.length) return;
+
+    const demoExpired = expired.filter(
+      (a) => a.mode === 'demo' && !releasedRef.current.has(a.oac.oac_id),
+    );
+    if (demoExpired.length) {
+      for (const a of demoExpired) releasedRef.current.add(a.oac.oac_id);
+      const total = demoExpired.reduce(
+        (sum, a) => sum + Math.max(0, a.oac.allocated_amount_kobo - a.spent_amount_kobo),
+        0,
+      );
+      const ids = new Set(demoExpired.map((a) => a.oac.oac_id));
+      setBank((current) => ({
+        ...current,
+        availableKobo: current.availableKobo + total,
+        reservedKobo: Math.max(0, current.reservedKobo - total),
+      }));
+      setAllocations((current) =>
+        current.map((a) => (ids.has(a.oac.oac_id) ? { ...a, status: 'EXPIRED' } : a)),
+      );
+      if (total > 0) {
+        addActivity({
+          title: 'Expired allocation returned',
+          subtitle: `${demoExpired.length} OAC${demoExpired.length === 1 ? '' : 's'} reached expiry`,
+          amount_kobo: total,
+          kind: 'return',
+        });
+      }
+    }
+
+    for (const a of expired.filter((item) => item.mode === 'live')) {
+      if (releasedRef.current.has(a.oac.oac_id)) continue;
+      releasedRef.current.add(a.oac.oac_id);
+      void returnAllocation(identities.customer.id, a.oac.oac_id)
+        .then((res) => {
+          setBank((current) => ({
+            ...current,
+            availableKobo: res.available_balance_kobo,
+            reservedKobo: res.reserved_balance_kobo,
+          }));
+          setAllocations((current) =>
+            current.map((item) =>
+              item.oac.oac_id === a.oac.oac_id
+                ? {
+                    ...item,
+                    spent_amount_kobo: Math.max(item.spent_amount_kobo, res.spent_amount_kobo),
+                    status: res.status as AllocationRecord['status'],
+                  }
+                : item,
+            ),
+          );
+          if (res.remaining_amount_kobo > 0) {
+            addActivity({
+              title: 'Expired allocation returned',
+              subtitle: `OAC ${shortId(a.oac.oac_id, 16, 4)} reached expiry`,
+              amount_kobo: res.remaining_amount_kobo,
+              kind: 'return',
+            });
+          }
+          pushToast('Expired offline allocation returned to your balance.', 'success');
+        })
+        .catch(() => {
+          releasedRef.current.delete(a.oac.oac_id);
+        });
+    }
+  }, [ready, clockTick, allocations, bank.reservedKobo, identities.customer.id, addActivity, pushToast]);
+
   const setPrefs = useCallback((patch: Partial<Prefs>) => {
     setPrefsState((current) => ({ ...current, ...patch }));
   }, []);
@@ -339,10 +424,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
               setIdentities(current);
               saveLS(LS.identities, current);
             }
-          }
-          const customer = current.customer;
-          if (typeof customer.mockBalanceKobo === 'number') {
-            setBank((b) => ({ ...b, availableKobo: customer.mockBalanceKobo ?? b.availableKobo }));
           }
         } catch {
           nextMode = 'demo';
@@ -843,6 +924,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!allocation) throw new Error('No active allocation.');
     const remaining = allocation.oac.allocated_amount_kobo - allocation.spent_amount_kobo;
     if (remaining <= 0) throw new Error('There is no unspent amount to return.');
+
+    if (allocation.mode === 'live') {
+      try {
+        const res = await returnAllocation(identities.customer.id, allocation.oac.oac_id);
+        setBank((current) => ({
+          ...current,
+          availableKobo: res.available_balance_kobo,
+          reservedKobo: res.reserved_balance_kobo,
+        }));
+        setAllocations((current) =>
+          current.map((a) =>
+            a.oac.oac_id === allocation.oac.oac_id
+              ? { ...a, status: res.status as AllocationRecord['status'] }
+              : a,
+          ),
+        );
+        addActivity({
+          title: 'Returned to online balance',
+          subtitle: `OAC ${shortId(allocation.oac.oac_id, 16, 4)}`,
+          amount_kobo: res.remaining_amount_kobo,
+          kind: 'return',
+        });
+        pushToast('Unspent allocation returned to your online balance.', 'success');
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(err.status)) {
+          throw new Error(err.message);
+        }
+        throw new Error('Could not reach RIFT Core to return the allocation. Try again when online.');
+      }
+    }
+
     setBank((current) => ({
       ...current,
       availableKobo: current.availableKobo + remaining,
@@ -860,7 +973,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       kind: 'return',
     });
     pushToast('Unspent allocation returned to your online balance.', 'success');
-  }, [allocation, addActivity, pushToast]);
+  }, [allocation, identities.customer.id, addActivity, pushToast]);
 
   const resetDemo = useCallback(() => {
     wipeDemo();

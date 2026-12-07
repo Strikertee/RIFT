@@ -129,6 +129,13 @@ export async function getAllocation(customerId: string, oacId: string): Promise<
   });
 }
 
+export async function returnAllocation(customerId: string, oacId: string): Promise<AllocationStatusResponse> {
+  return request<AllocationStatusResponse>(`/allocations/${encodeURIComponent(oacId)}/return`, {
+    method: 'POST',
+    headers: headers(customerId),
+  });
+}
+
 export async function relayTransactions(receipts: Receipt[], relayNodeId: string): Promise<RelayResult[]> {
   const body = {
     relay_node_id: relayNodeId,
