@@ -40,6 +40,7 @@ import {
   cn,
 } from '../../components/ui';
 import { encodeAuth, encodeInvoice } from '../../lib/qr';
+import { demoAuthForInvoice } from '../../lib/demo-core';
 import { formatKobo, humanReason, shortDate, shortId } from '../../lib/format';
 import type { Receipt, StoredInvoice } from '../../types';
 
@@ -65,7 +66,6 @@ export function MerchantApp() {
     mode,
     outbox,
     invoices,
-    lastAuth,
     lastBatch,
     createInvoice,
     acceptToken,
@@ -108,6 +108,9 @@ export function MerchantApp() {
   const lastSettled = settled
     .slice()
     .sort((a, b) => new Date(b.settled_at ?? b.created_at).getTime() - new Date(a.settled_at ?? a.created_at).getTime())[0];
+  const shownReceipt: Receipt | null = receiptSheet
+    ? outbox.find((r) => r.transaction_id === receiptSheet.transaction_id) ?? receiptSheet
+    : null;
 
   const press = (key: string) => {
     setError('');
@@ -316,12 +319,23 @@ export function MerchantApp() {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    if (!lastAuth) {
-                      setError('No customer authorisation on this device yet.');
-                      return;
+                    setError('');
+                    let target =
+                      invoice ??
+                      invoices.find((i) => i.m === merchantId && !i.consumed_at) ??
+                      null;
+                    if (!target) {
+                      target = createInvoice(500_000);
+                      setInvoice(target);
                     }
-                    setAuthInput(encodeAuth(lastAuth));
-                    pushToast('Demo token loaded into the verifier.', 'info');
+                    const bundle = demoAuthForInvoice(target, target.a);
+                    const token = encodeAuth(bundle);
+                    setAuthInput(token);
+                    pushToast(
+                      `${formatKobo(target.a, { decimals: false })} demo token loaded — verifying.`,
+                      'info',
+                    );
+                    void handleAccept(token);
                   }}
                 >
                   <ClipboardPaste className="h-4 w-4" /> Pull demo token
@@ -636,41 +650,55 @@ export function MerchantApp() {
       />
 
       <Sheet
-        open={Boolean(receiptSheet)}
+        open={Boolean(shownReceipt)}
         onClose={() => setReceiptSheet(null)}
         title="Payment accepted"
-        subtitle="Transaction successful — offline receipt saved"
+        subtitle={
+          shownReceipt?.sync_status === 'SETTLED (SIMULATED)' || shownReceipt?.sync_status === 'RELAYED'
+            ? 'Settlement confirmed — merchant history updated'
+            : 'Transaction successful — offline receipt saved'
+        }
         size="sm"
       >
-        {receiptSheet && (
+        {shownReceipt && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-brand/25 bg-brand/5 px-4 py-5 text-center">
               <div className="mx-auto grid h-12 w-12 place-items-center rounded-full border border-brand/30 bg-brand/10 text-brand">
                 <Check className="h-6 w-6" />
               </div>
               <p className="mt-3 text-[9px] font-bold uppercase tracking-[0.16em] text-brand">Transaction successful</p>
-              <p className="num mt-1 text-[30px] font-semibold">{formatKobo(receiptSheet.amount_kobo)}</p>
-              <p className="mt-1 text-[10.5px] text-text-2">{receiptSheet.merchant_name}</p>
-              <div className="mt-3 flex justify-center"><StatusPill status={receiptSheet.sync_status} /></div>
-              <p className="mt-2 text-[10px] text-text-2">Authorisation verified and saved. Relay when this device is back online.</p>
+              <p className="num mt-1 text-[30px] font-semibold">{formatKobo(shownReceipt.amount_kobo)}</p>
+              <p className="mt-1 text-[10.5px] text-text-2">{shownReceipt.merchant_name}</p>
+              <div className="mt-3 flex justify-center"><StatusPill status={shownReceipt.sync_status} /></div>
+              <p className="mt-2 text-[10px] text-text-2">
+                {shownReceipt.sync_status === 'SETTLED (SIMULATED)' || shownReceipt.sync_status === 'RELAYED'
+                  ? 'Settled with Core — merchant history updated.'
+                  : 'Authorisation verified and saved. Relay when this device is back online.'}
+              </p>
             </div>
             <div className="space-y-2.5 rounded-2xl border border-line bg-raised px-4 py-3 text-[10.5px]">
               <div className="flex justify-between gap-3"><span className="text-text-2">Signature check</span><span className="font-semibold text-brand">PASS</span></div>
-              <div className="flex justify-between gap-3"><span className="text-text-2">Transaction</span><span className="num truncate">{shortId(receiptSheet.transaction_id, 20, 4)}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-text-2">OAC</span><span className="num truncate">{shortId(receiptSheet.oac_id, 16, 4)}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-text-2">Sequence</span><span className="num">{receiptSheet.seq_no}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-text-2">Invoice nonce</span><span className="num truncate">{shortId(receiptSheet.invoice_nonce, 14, 4)}</span></div>
-              <div className="flex justify-between gap-3"><span className="text-text-2">Captured</span><span className="num">{shortDate(receiptSheet.created_at)}</span></div>
-              {receiptSheet.clearing_ref && (
-                <div className="flex justify-between gap-3"><span className="text-text-2">Clearing ref</span><span className="num text-brand">{receiptSheet.clearing_ref}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-text-2">Transaction</span><span className="num truncate">{shortId(shownReceipt.transaction_id, 20, 4)}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-text-2">OAC</span><span className="num truncate">{shortId(shownReceipt.oac_id, 16, 4)}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-text-2">Sequence</span><span className="num">{shownReceipt.seq_no}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-text-2">Invoice nonce</span><span className="num truncate">{shortId(shownReceipt.invoice_nonce, 14, 4)}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-text-2">Captured</span><span className="num">{shortDate(shownReceipt.created_at)}</span></div>
+              {shownReceipt.clearing_ref && (
+                <div className="flex justify-between gap-3"><span className="text-text-2">Clearing ref</span><span className="num text-brand">{shownReceipt.clearing_ref}</span></div>
               )}
-              {receiptSheet.rejection_reason && (
-                <div className="flex justify-between gap-3"><span className="text-text-2">Reason</span><span className="text-danger">{humanReason(receiptSheet.rejection_reason)}</span></div>
+              {shownReceipt.rejection_reason && (
+                <div className="flex justify-between gap-3"><span className="text-text-2">Reason</span><span className="text-danger">{humanReason(shownReceipt.rejection_reason)}</span></div>
               )}
             </div>
-            <Notice tone="rift">
-              Turn on internet, then continue to Sync &amp; relay. Core will settle the receipt as SETTLED (SIMULATED).
-            </Notice>
+            {shownReceipt.sync_status === 'SETTLED (SIMULATED)' || shownReceipt.sync_status === 'RELAYED' ? (
+              <Notice tone="rift">
+                Settled with Core. The merchant takings and transaction history are updated.
+              </Notice>
+            ) : (
+              <Notice tone="rift">
+                Turn on internet, then continue to Sync &amp; relay. Core will settle the receipt as SETTLED (SIMULATED).
+              </Notice>
+            )}
             <Button
               variant="secondary"
               className="w-full"
@@ -689,7 +717,10 @@ export function MerchantApp() {
                 setTab('sync');
               }}
             >
-              <CloudUpload className="h-4 w-4" /> Continue to Sync &amp; relay
+              <CloudUpload className="h-4 w-4" />{' '}
+              {shownReceipt.sync_status === 'SETTLED (SIMULATED)' || shownReceipt.sync_status === 'RELAYED'
+                ? 'View merchant history'
+                : 'Continue to Sync & relay'}
             </Button>
           </div>
         )}

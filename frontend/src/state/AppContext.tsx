@@ -33,7 +33,13 @@ import {
   verifyAuthorisation,
 } from '../lib/qr';
 import { LS, loadLS, removeLS, saveLS, wipeDemo } from '../lib/storage';
-import { demoIssueOac, demoRelay, demoSpentFor, getDemoIssuer } from '../lib/demo-core';
+import {
+  demoIssueOac,
+  demoRelay,
+  demoSpentFor,
+  getDemoIssuer,
+  getStoredDemoIssuer,
+} from '../lib/demo-core';
 import { ApiError, getAllocation, getHealth, issueAllocation, register, relayTransactions, returnAllocation } from '../lib/api';
 import { shortId } from '../lib/format';
 import { useToast } from './ToastContext';
@@ -249,9 +255,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const releasedRef = useRef<Set<string>>(new Set());
 
   const demoIssuerPub = useMemo(() => getDemoIssuer().publicKeyHex, []);
+  const legacyDemoIssuerPub = useMemo(() => getStoredDemoIssuer()?.publicKeyHex ?? '', []);
   const issuerPublicKeys = useMemo(
-    () => Array.from(new Set([liveIssuerPub, demoIssuerPub].filter(Boolean))),
-    [liveIssuerPub, demoIssuerPub],
+    () => Array.from(new Set([liveIssuerPub, demoIssuerPub, legacyDemoIssuerPub].filter(Boolean))),
+    [liveIssuerPub, demoIssuerPub, legacyDemoIssuerPub],
   );
 
   useEffect(() => saveLS(LS.identities, identities), [identities]);
@@ -774,7 +781,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const demoBatch = pending.filter((r) => r.mode === 'demo');
       if (demoBatch.length) {
-        results.push(...demoRelay(demoBatch, demoIssuerPub));
+        results.push(...demoRelay(demoBatch, issuerPublicKeys));
       }
 
       const byId = new Map(results.map((r) => [r.transaction_id, r]));
@@ -817,7 +824,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       );
       return results;
     },
-    [outbox, identities.gateway.id, identities.merchant.id, demoIssuerPub, addActivity, pushToast],
+    [outbox, identities.gateway.id, identities.merchant.id, issuerPublicKeys, addActivity, pushToast],
   );
   relayRef.current = relay;
 
